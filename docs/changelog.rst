@@ -1,6 +1,12 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+- The isometries of the shells in ``shells.fits``: ``iso_id`` in the table of the shells, and an ``ISOMETRIES``
+  extension with the rotation ``A`` (3x3) and translation ``b`` of each one (``ShellBuilder.isometry_table``).
+
 Version 0.2.1
 -------------
 

@@ -145,6 +145,19 @@ class PolluxLoader(PolluxIO):
         shell = self.read_map(self.path('shells', 'shell', self.SHELL_INDEX.format(ishell)))
         return shell / self.shell_info['pixel_density'][ishell] - 1. if density else shell
 
+    def read_isometries(self) -> fits.FITS_rec | None:
+        """Read the grid isometries of the shells (extension ``ISOMETRIES`` of ``shells.fits``).
+
+        Returns
+        -------
+        FITS_rec or None
+            One row per isometry (see :meth:`pollux.shells.ShellBuilder.isometry_table`): ``iso_id``,
+            ``ishell_min``, ``ishell_max``, ``A`` (3x3) and ``b`` (3, comoving Mpc), a position moving as
+            ``x' = (x + b) @ A``; the ``iso_id`` of each shell is in :attr:`shell_info`. None without isometries.
+        """
+        with fits.open(self.path('shells', 'shells')) as f:
+            return f['ISOMETRIES'].data.copy() if 'ISOMETRIES' in f else None
+
     def read_shell_alms(self, ishell: int) -> np.ndarray:
         """Read the a_lm of one shell (intermediate file).
 

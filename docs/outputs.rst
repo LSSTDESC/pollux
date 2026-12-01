@@ -19,7 +19,8 @@ seed, the baryon builder its tag, the lensing builder its n(z), the catalogs the
   - ``dmo/``: the dark-matter-only products:
 
     - ``shells/``: shell maps (``shell_{iii}.fits``), their Cls (``cls.fits``), the table of the shells (``shells.fits``:
-      redshift and distance edges, mean densities), and their smoothed density and tidal maps
+      redshift and distance edges, mean densities, the isometry of each shell ``iso_id``; and the ``ISOMETRIES`` extension, the rotation ``A`` and translation ``b`` of each one),
+      and their smoothed density and tidal maps
       (``smoothed/{s}Mpc/density_{iii}``, ``t11_{iii}``, ...);
     - ``kappa/{nz}/``: convergence and shear maps of the tomographic bins (``kappa_bin{b}``, ``gamma1_bin{b}``, ...), and
       their redshift distributions (``nzs.txt``);

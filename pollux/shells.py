@@ -116,6 +116,10 @@ class ShellBuilder(MapBuilder):
 
     Attributes
     ----------
+    Abs : list of (ndarray, ndarray)
+        Grid isometry ``(A, b)`` of each shell (zeros without isometries).
+    isometry_ids : ndarray or None
+        Index of the isometry of each shell, the same for the shells sharing one (from 0), or None without isometries.
     smoothed_field_what : str
         ``what`` of the smoothed density maps (``'density'``), see
         :meth:`~pollux.map_builder.MapBuilder.compute_maps_from_alms`.
@@ -191,14 +195,17 @@ class ShellBuilder(MapBuilder):
                 if b.shape != (3,):
                     raise ValueError(f"Isometry {i}: b must have shape (3,), not {b.shape}")
             self.Abs = self.apply_grid_isometry
+            self.isometry_ids = np.arange(self.nshells)  # one per shell
             self.apply_grid_isometry = True
         elif self.apply_grid_isometry:
-            # draw random isometries
-            self.Abs = self.random_isometries(group_isometries)
+            # draw random isometries, and which shells share each one
+            self.Abs, ids = self.random_isometries(group_isometries, get_shell_identifier=True)
+            self.isometry_ids = np.array([ids[ishell] for ishell in range(self.nshells)])
             self.apply_grid_isometry = True
         else:
             # no isometries
             self.Abs = [(np.zeros((3, 3), dtype=self.dtype), np.zeros(3, dtype=self.dtype)) for _ in range(self.nshells)]
+            self.isometry_ids = None
             self.apply_grid_isometry = False
 
         # Draw random replicate rotation/flips
@@ -363,7 +370,8 @@ class ShellBuilder(MapBuilder):
             Structured array, one row per shell: ``ishell``, redshift and comoving distance (Mpc) edges
             (``zmin``, ``zmax``, ``chimin``, ``chimax``), and for snapshot shells the snapshot (``zsnapshot``,
             ``chisnapshot``, ``snapshot_id``), then the mean number of particles per pixel (``pixel_density``)
-            and per steradian (``sky_density``), which turn counts into density contrasts.
+            and per steradian (``sky_density``), which turn counts into density contrasts, and with grid
+            isometries the index of the isometry of the shell (``iso_id``, a row of :meth:`isometry_table`).
         """
         z_edges = self.shell_edges_redshift
         chi = lambda z: self.cosmo.comoving_radial_distance(1. / (1. + np.asarray(z)))
@@ -378,17 +386,43 @@ class ShellBuilder(MapBuilder):
             chimax=chi(z_edges[1:]),
             pixel_density=[self.pixel_density(ishell) for ishell in range(self.nshells)],
             sky_density=[self.sky_density(ishell) for ishell in range(self.nshells)])
+        if self.apply_grid_isometry:
+            columns.update(iso_id=self.isometry_ids)
         return np.rec.fromarrays([np.asarray(v) for v in columns.values()], names=list(columns))
 
-    def write_info(self) -> None:
-        """Save the table of the shells (:meth:`info_table`) to ``shells.fits``, unless it exists.
+    def isometry_table(self) -> np.ndarray | None:
+        """Return the table of the grid isometries of the shells (see :meth:`random_isometries`), or None without them.
 
-        The table follows from the configuration of the products, which :func:`pollux.io.config.write_config`
-        checks against the existing one, so an existing table is the same.
+        Returns
+        -------
+        ndarray or None
+            Structured array, one row per isometry: ``iso_id`` (from 0, the ``iso_id`` of the shells in
+            :meth:`info_table`), the first and last shells it applies to (``ishell_min``, ``ishell_max``), and
+            ``A`` (3x3) and ``b`` (3, comoving Mpc), such that a position moves as ``x' = (x + b) @ A``.
+        """
+        if not self.apply_grid_isometry:
+            return None
+        ids = self.isometry_ids
+        first = [int(np.flatnonzero(ids == k)[0]) for k in range(ids.max() + 1)]
+        table = np.zeros(len(first), dtype=[('iso_id', 'i8'), ('ishell_min', 'i8'), ('ishell_max', 'i8'), ('A', 'f8', (3, 3)), ('b', 'f8', (3,))])
+        for k, i in enumerate(first):
+            table[k] = (k, i, int(np.flatnonzero(ids == k)[-1]), self.Abs[i][0], self.Abs[i][1])
+        return table
+
+    def write_info(self) -> None:
+        """Save the table of the shells (:meth:`info_table`, extension ``SHELLS``) and of their isometries
+        (:meth:`isometry_table`, extension ``ISOMETRIES``, with grid isometries) to ``shells.fits``, unless it exists.
+
+        The tables follow from the configuration of the products, which :func:`pollux.io.config.write_config`
+        checks against the existing one, so existing tables are the same.
         """
         fname = self.io.path(self.product, 'shells')
         if not os.path.exists(fname):
-            self.io.write_table(fname, [fits.BinTableHDU(self.info_table(), name='SHELLS')])
+            hdus = [fits.BinTableHDU(self.info_table(), name='SHELLS')]
+            isometries = self.isometry_table()
+            if isometries is not None:
+                hdus.append(fits.BinTableHDU(isometries, name='ISOMETRIES'))
+            self.io.write_table(fname, hdus)
 
     # endregion
 
@@ -413,7 +447,8 @@ class ShellBuilder(MapBuilder):
             - ``A`` is a (3,3) matrix (rotation/permutation/flip),
             - ``b`` is a (3,) translation vector.
         dict, optional
-            Only if ``get_shell_identifier=True``. Maps ``ishell -> iso_id``.
+            Only if ``get_shell_identifier=True``. Maps ``ishell -> iso_id``, the index of its isometry (from 0, in
+            the order they are drawn; consecutive shells sharing an isometry have the same).
 
         Notes
         -----
@@ -460,7 +495,7 @@ class ShellBuilder(MapBuilder):
                 dchi_iso = 0.
             dchi_iso += dchi_shell
             Abs.append([A.astype(self.reader.dtype), b.astype(self.reader.dtype)])
-            shell_identifier[ishell] = n_isometries
+            shell_identifier[ishell] = n_isometries - 1
 
         if group_isometries is not None:
             logger.info("  - Using %d isometries grouped within %.2f Mpc.", n_isometries, dchi_iso_max)
